@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #16130f;
+  --color-cream: #efe6d6;
+  --color-dust: #a89880;
+  --color-gold: #c4a15a;
+  --color-line: #3a332b;
+  --color-haze: #c5cdd2;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Barlow", "Segoe UI", sans-serif;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    height: 100%;
+    background: var(--color-ink);
+    color: var(--color-cream);
+  }
+}

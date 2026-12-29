@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.output/
+.nitro/
+.tanstack/
+.vercel/
+screenshots/
+artifacts/
+attachments/
+.grok/
+*.log
+.env
+.env.*
+.DS_Store
+.node_modules.lock
