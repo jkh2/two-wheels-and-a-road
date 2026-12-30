@@ -76,26 +76,27 @@ export async function mountRide(
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xc5d0d6);
-  scene.fog = new THREE.Fog(0xc9d3d4, 280, 7200);
+  scene.background = new THREE.Color(0xd7c4a4);
+  scene.fog = new THREE.Fog(0xd7c4a4, 520, 11000);
 
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 12000);
-  const hemi = new THREE.HemisphereLight(0xd7e4ee, 0xb4a484, 0.85);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 24000);
+  const hemi = new THREE.HemisphereLight(0xc5d6e6, 0x8d734c, 0.62);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff3df, 1.55);
+  const sun = new THREE.DirectionalLight(0xffc98a, 2.05);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 70;
-  sun.shadow.camera.left = -18;
-  sun.shadow.camera.right = 18;
-  sun.shadow.camera.top = 18;
-  sun.shadow.camera.bottom = -18;
+  sun.shadow.camera.far = 80;
+  sun.shadow.camera.left = -22;
+  sun.shadow.camera.right = 22;
+  sun.shadow.camera.top = 22;
+  sun.shadow.camera.bottom = -22;
   sun.shadow.bias = -0.0004;
   scene.add(sun, sun.target);
+  renderer.toneMappingExposure = 1.12;
 
   const disposed: { dispose: () => void }[] = [];
   buildWorld(scene, index, disposed);
@@ -111,6 +112,8 @@ export async function mountRide(
   const camPos = new THREE.Vector3(x, y + 2, z + 6);
   const look = new THREE.Vector3();
   let snapped = false;
+  let steerBlend = 0;
+  let leanBlend = 0;
 
   const mapCtx = minimap.getContext("2d");
   const bounds = index.bounds;
@@ -139,11 +142,14 @@ export async function mountRide(
     const driving = riding || probeKeys !== null;
     if (!driving || (paused && probeKeys === null)) return;
 
-    let steer = 0;
-    if (down.has("KeyA") || down.has("ArrowLeft")) steer += 1;
-    if (down.has("KeyD") || down.has("ArrowRight")) steer -= 1;
-    if (probeSteer !== null) steer = probeSteer;
-    steer = Math.max(-1, Math.min(1, steer));
+    let target = 0;
+    if (down.has("KeyA") || down.has("ArrowLeft")) target += 1;
+    if (down.has("KeyD") || down.has("ArrowRight")) target -= 1;
+    if (probeSteer !== null) target = probeSteer;
+    target = Math.max(-1, Math.min(1, target));
+    steerBlend += (target - steerBlend) * (1 - Math.exp(-dt / 0.11));
+    const leanTarget = steerBlend * spec.lean * Math.min(1, 0.45 + Math.abs(speed) / 16);
+    leanBlend += (leanTarget - leanBlend) * (1 - Math.exp(-dt / 0.16));
 
     const throttle = down.has("KeyW") || down.has("ArrowUp");
     const brake = down.has("KeyS") || down.has("ArrowDown") || down.has("Space");
@@ -157,7 +163,7 @@ export async function mountRide(
     else if (absLat > pave) grip = 1 + (spec.dirt - 1) * ((absLat - pave) / (shoulder - pave));
 
     const speedFactor = Math.min(1, Math.max(0.45, Math.abs(speed) / 11));
-    yaw += steer * spec.turn * speedFactor * dt;
+    yaw += steerBlend * spec.turn * speedFactor * grip * dt;
 
     const fx = -Math.sin(yaw);
     const fz = -Math.cos(yaw);
@@ -211,9 +217,9 @@ export async function mountRide(
       rig.root.position.set(x, y, z);
       rig.root.quaternion.setFromRotationMatrix(basis);
     }
-    rig.body.rotation.z = steer * spec.lean;
+    rig.body.rotation.z = -leanBlend * 2.2;
     rig.fork.quaternion.copy(rig.forkRest);
-    rig.fork.rotateY(-steer * 0.42);
+    rig.fork.rotateY(-steerBlend * 0.48);
     const spin = (speed / spec.wheelR) * dt;
     rig.wheelFront.rotation[rig.spin] += spin;
     rig.wheelRear.rotation[rig.spin] += spin;
@@ -252,7 +258,8 @@ export async function mountRide(
         look.x -= rightX * 6;
         look.z -= rightZ * 6;
       }
-      camera.up.set(0, 1, 0);
+      const bank = -leanBlend * 0.28;
+      camera.up.set(rightX * Math.sin(bank), Math.cos(bank), rightZ * Math.sin(bank));
       camera.lookAt(look);
       camera.fov = 62 + Math.min(8, speed * 0.08);
     } else {
@@ -264,14 +271,16 @@ export async function mountRide(
         camera.position.y + lookPitch + 0.04,
         camera.position.z + fz * ly + rightZ * lx,
       );
-      const roll = (keys.has("KeyA") ? 1 : 0) - (keys.has("KeyD") ? 1 : 0);
-      camera.up.set(-rightX * roll * 0.1, 1, -rightZ * roll * 0.1).normalize();
+      const bank = -leanBlend * 0.45;
+      camera.up.set(rightX * Math.sin(bank), Math.cos(bank), rightZ * Math.sin(bank));
       camera.lookAt(look);
       camera.fov = 74;
     }
     camera.updateProjectionMatrix();
 
-    sun.position.set(x + 24, y + 36, z + 10);
+    const sky = scene.getObjectByName("Sky");
+    if (sky) sky.position.set(camera.position.x, camera.position.y - 180, camera.position.z);
+    sun.position.set(x - 78, y + 34, z + 26);
     sun.target.position.set(x, y, z);
     sun.target.updateMatrixWorld();
 
@@ -305,17 +314,17 @@ export async function mountRide(
   let acc = 0;
 
   function frame(now: number) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.2, (now - last) / 1000);
     last = now;
     simTime += dt;
     acc += dt;
     let n = 0;
-    while (acc >= 1 / 60 && n < 5) {
+    while (acc >= 1 / 60 && n < 12) {
       step(1 / 60);
       acc -= 1 / 60;
       n++;
     }
-    render(dt);
+    render(Math.min(dt, 0.05));
     hudClock += dt;
     if (hudClock > 0.1) {
       hudClock = 0;
@@ -373,6 +382,7 @@ export async function mountRide(
   window.__controlsTest = {
     getYaw: () => yaw,
     getSpeed: () => speed,
+    getLean: () => rig.body.rotation.z,
     setKeys: (codes: string[]) => {
       probeKeys = new Set(codes);
     },
@@ -409,6 +419,8 @@ export async function mountRide(
       z = spawn.z;
       yaw = spawn.yaw;
       speed = 0;
+      steerBlend = 0;
+      leanBlend = 0;
       snapped = false;
       persist();
     },
@@ -519,12 +531,14 @@ function buildWorld(scene: THREE.Scene, index: RoadIndex, bag: Disposable[]) {
   bag.push(asphalt);
   const paveMat = new THREE.MeshStandardMaterial({
     map: asphalt,
-    color: 0xb9b6b1,
-    roughness: 0.92,
+    color: 0x8a8884,
+    roughness: 0.94,
     metalness: 0.02,
   });
   bag.push(paveMat);
-  const shoulderMat = new THREE.MeshStandardMaterial({ color: 0xc4b495, roughness: 1 });
+  const gravel = gravelTexture();
+  bag.push(gravel);
+  const shoulderMat = new THREE.MeshStandardMaterial({ map: gravel, color: 0xcbb892, roughness: 1 });
   bag.push(shoulderMat);
   const yellow = new THREE.MeshBasicMaterial({ color: 0xd2b24a });
   const white = new THREE.MeshBasicMaterial({ color: 0xe7e2d6 });
@@ -537,19 +551,11 @@ function buildWorld(scene: THREE.Scene, index: RoadIndex, bag: Disposable[]) {
   scene.add(ribbon(line, "yellow-left", yellow, bag));
   scene.add(ribbon(line, "yellow-right", yellow, bag));
 
-  const groundGeo = new THREE.PlaneGeometry(40000, 40000);
-  groundGeo.rotateX(-Math.PI / 2);
-  const groundMat = new THREE.MeshStandardMaterial({ color: 0xc6b48e, roughness: 1 });
-  const ground = new THREE.Mesh(groundGeo, groundMat);
-  const midX = (index.bounds.minX + index.bounds.maxX) / 2;
-  const midZ = (index.bounds.minZ + index.bounds.maxZ) / 2;
-  ground.position.set(midX, -1.2, midZ);
-  ground.receiveShadow = true;
-  scene.add(ground);
-  bag.push(groundGeo, groundMat);
-
-  addSage(scene, line, bag);
-  addMountains(scene, index, bag);
+  addSky(scene, index, bag);
+  addValley(scene, line, bag);
+  addRange(scene, index, bag, -1, 5400, 1600, 3200);
+  addRange(scene, index, bag, 1, 7000, 2500, 4200);
+  addDressing(scene, line, index, bag);
   addTowns(scene, index, bag);
 }
 
@@ -655,15 +661,15 @@ function asphaltTexture() {
     const tex = new THREE.Texture();
     return tex;
   }
-  g.fillStyle = "#4a4844";
+  g.fillStyle = "#3a3936";
   g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2400; i++) {
-    const v = 50 + Math.random() * 50;
-    g.fillStyle = `rgba(${v},${v - 4},${v - 8},0.18)`;
+  for (let i = 0; i < 3200; i++) {
+    const v = 42 + Math.random() * 46;
+    g.fillStyle = `rgba(${v},${v - 2},${v - 6},0.22)`;
     g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
   }
-  g.fillStyle = "rgba(90,88,82,0.25)";
-  g.fillRect(108, 0, 40, 256);
+  g.fillStyle = "rgba(70,68,64,0.35)";
+  g.fillRect(96, 0, 64, 256);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -672,54 +678,382 @@ function asphaltTexture() {
   return tex;
 }
 
-function addSage(scene: THREE.Scene, line: LinePt[], bag: Disposable[]) {
-  const geo = new THREE.ConeGeometry(0.9, 1.5, 5);
-  geo.translate(0, 0.7, 0);
-  const material = new THREE.MeshStandardMaterial({ color: 0x7f8658, roughness: 1 });
-  bag.push(geo, material);
-  const spots: LinePt[] = [];
-  for (let i = 8; i < line.length; i += 5) {
-    const p = line[i];
-    if (p && p.half > 5) spots.push(p);
+function gravelTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext("2d");
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  if (!g) return tex;
+  g.fillStyle = "#b7a07a";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    const v = 120 + Math.random() * 80;
+    g.fillStyle = `rgba(${v},${v - 18},${v - 40},0.35)`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 3, 2);
   }
-  const mesh = new THREE.InstancedMesh(geo, material, spots.length * 2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addSky(scene: THREE.Scene, index: RoadIndex, bag: Disposable[]) {
+  const geo = new THREE.SphereGeometry(16000, 28, 18);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      top: { value: new THREE.Color(0x6e96b6) },
+      mid: { value: new THREE.Color(0xc9d5de) },
+      horizon: { value: new THREE.Color(0xd7c4a4) },
+    },
+    vertexShader: `
+      varying float h;
+      void main() {
+        h = normalize(position).y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying float h;
+      uniform vec3 top;
+      uniform vec3 mid;
+      uniform vec3 horizon;
+      void main() {
+        float t = clamp(h * 1.6 + 0.05, 0.0, 1.0);
+        vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, t));
+        col = mix(col, top, smoothstep(0.22, 0.9, t));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "Sky";
+  mesh.frustumCulled = false;
+  const midX = (index.bounds.minX + index.bounds.maxX) / 2;
+  const midZ = (index.bounds.minZ + index.bounds.maxZ) / 2;
+  mesh.position.set(midX, 0, midZ);
+  scene.add(mesh);
+  bag.push(geo, mat);
+}
+
+function addValley(scene: THREE.Scene, line: LinePt[], bag: Disposable[]) {
+  const samples: LinePt[] = [];
+  for (let i = 0; i < line.length; i += 4) {
+    const p = line[i];
+    if (p) samples.push(p);
+  }
+  if (samples.length < 2) return;
+  const across = 36;
+  const halfW = 4600;
+  const rows = samples.length;
+  const cols = across + 1;
+  const pos = new Float32Array(rows * cols * 3);
+  const color = new Float32Array(rows * cols * 3);
+  const tan = new THREE.Color(0xc6ae86);
+  const sage = new THREE.Color(0x8a8f58);
+  const dry = new THREE.Color(0xb89a72);
+  for (let r = 0; r < rows; r++) {
+    const p = samples[r]!;
+    for (let c = 0; c < cols; c++) {
+      const side = (c / across - 0.5) * 2;
+      const dist = side * halfW;
+      const n = hash(r * 19 + c * 5);
+      const fall = Math.min(1, Math.abs(dist) / 36);
+      const y = p.y - 0.85 * fall + (n - 0.5) * 3.2 * Math.min(1, Math.abs(dist) / 180);
+      const o = (r * cols + c) * 3;
+      pos[o] = p.x + p.rx * dist;
+      pos[o + 1] = y;
+      pos[o + 2] = p.z + p.rz * dist;
+      const tint = tan.clone().lerp(n > 0.58 ? sage : dry, Math.min(1, Math.abs(dist) / 70) * 0.7);
+      color[o] = tint.r;
+      color[o + 1] = tint.g;
+      color[o + 2] = tint.b;
+    }
+  }
+  const index: number[] = [];
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const a = r * cols + c;
+      index.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(color, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  bag.push(geo, mat);
+}
+
+function addRange(
+  scene: THREE.Scene,
+  index: RoadIndex,
+  bag: Disposable[],
+  side: number,
+  baseDist: number,
+  peak: number,
+  breadth: number,
+) {
+  const alongN = 110;
+  const crossN = 18;
+  const { minZ, maxZ, minX, maxX } = index.bounds;
+  const z0 = minZ - 7000;
+  const z1 = maxZ + 7000;
+  const midX = (minX + maxX) / 2;
+  const cols = crossN + 1;
+  const rows = alongN + 1;
+  const pos = new Float32Array(rows * cols * 3);
+  const color = new Float32Array(rows * cols * 3);
+  const rock = new THREE.Color(side < 0 ? 0x7e8b86 : 0x8e97a4);
+  const shade = new THREE.Color(0x6a6158);
+  const snow = new THREE.Color(0xe8e6df);
+  const forest = new THREE.Color(0x3f5344);
+  for (let i = 0; i < rows; i++) {
+    const z = z0 + ((z1 - z0) * i) / alongN;
+    const baseY = valleyY(z);
+    const ridge = 0.62 + 0.38 * hash(i * 7 + side * 20);
+    for (let j = 0; j < cols; j++) {
+      const t = j / crossN;
+      const crest = Math.pow(Math.sin(t * Math.PI), 1.2);
+      const jag = (hash(i * 13 + j * 3) - 0.5) * 0.12;
+      const h = crest * peak * ridge * (1 + jag);
+      const dist = baseDist + (t - 0.4) * breadth;
+      const o = (i * cols + j) * 3;
+      pos[o] = midX + side * dist;
+      pos[o + 1] = baseY + Math.max(0, h);
+      pos[o + 2] = z;
+      const tint = shade.clone().lerp(rock, hash(i + j * 9));
+      if (h > peak * 0.58 && h > 880) tint.lerp(snow, Math.min(1, (h / peak - 0.58) / 0.22));
+      else if (crest < 0.35) tint.lerp(forest, 0.4);
+      color[o] = tint.r;
+      color[o + 1] = tint.g;
+      color[o + 2] = tint.b;
+    }
+  }
+  const idx: number[] = [];
+  for (let i = 0; i < alongN; i++) {
+    for (let j = 0; j < crossN; j++) {
+      const a = i * cols + j;
+      idx.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(color, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, flatShading: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  scene.add(mesh);
+  bag.push(geo, mat);
+}
+
+function addDressing(scene: THREE.Scene, line: LinePt[], index: RoadIndex, bag: Disposable[]) {
+  const sageGeo = new THREE.ConeGeometry(0.85, 1.35, 5);
+  sageGeo.translate(0, 0.6, 0);
+  const grassGeo = new THREE.ConeGeometry(0.35, 0.7, 4);
+  grassGeo.translate(0, 0.28, 0);
+  const sageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+  bag.push(sageGeo, grassGeo, sageMat, grassMat);
+
+  const sageSpots: LinePt[] = [];
+  const grassSpots: LinePt[] = [];
+  for (let i = 6; i < line.length; i += 3) {
+    const p = line[i];
+    if (!p || p.half < 5) continue;
+    sageSpots.push(p);
+    if (i % 2 === 0) grassSpots.push(p);
+  }
+  paintClumps(scene, sageGeo, sageMat, sageSpots, 2, 7, 16, 0.8, 1.6, [0x6e7548, 0x8a9160, 0x5c6840]);
+  paintClumps(scene, grassGeo, grassMat, grassSpots, 3, 4, 9, 0.5, 1.1, [0xa3a06a, 0x8e8a58, 0xb5a46e]);
+
+  addFence(scene, line, bag);
+  addPoles(scene, line, bag);
+  addTrees(scene, line, index, bag);
+}
+
+function paintClumps(
+  scene: THREE.Scene,
+  geo: THREE.BufferGeometry,
+  material: THREE.Material,
+  spots: LinePt[],
+  perSide: number,
+  near: number,
+  spread: number,
+  scaleMin: number,
+  scaleMax: number,
+  palette: number[],
+) {
+  const count = spots.length * 2 * perSide;
+  if (count < 1) return;
+  const mesh = new THREE.InstancedMesh(geo, material, count);
   const dummy = new THREE.Object3D();
+  const tint = new THREE.Color();
+  let n = 0;
   spots.forEach((p, i) => {
     for (const side of [-1, 1]) {
-      const jitter = hash(i * 2 + (side > 0 ? 1 : 0));
-      const dist = p.half + 6 + jitter * 9;
-      dummy.position.set(p.x + p.rx * side * dist, p.y, p.z + p.rz * side * dist);
-      const s = 0.7 + hash(i + 9) * 1.1;
-      dummy.scale.set(s, 0.6 + hash(i + 3) * 1.2, s);
-      dummy.rotation.y = jitter * 6;
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix);
+      for (let k = 0; k < perSide; k++) {
+        const jitter = hash(i * 11 + k * 5 + (side > 0 ? 2 : 0));
+        const dist = p.half + near + jitter * spread;
+        dummy.position.set(p.x + p.rx * side * dist, p.y, p.z + p.rz * side * dist);
+        const s = scaleMin + hash(i + k * 7) * (scaleMax - scaleMin);
+        dummy.scale.set(s, 0.55 + hash(i + k) * 1.3, s);
+        dummy.rotation.y = jitter * 6;
+        dummy.updateMatrix();
+        mesh.setMatrixAt(n, dummy.matrix);
+        tint.setHex(palette[n % palette.length]!);
+        mesh.setColorAt(n, tint);
+        n++;
+      }
     }
   });
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   scene.add(mesh);
 }
 
-function addMountains(scene: THREE.Scene, index: RoadIndex, bag: Disposable[]) {
-  const geo = new THREE.ConeGeometry(780, 1, 5);
-  const material = new THREE.MeshStandardMaterial({ color: 0x8ea0ae, roughness: 1, flatShading: true });
-  bag.push(geo, material);
-  const count = 36;
-  const mesh = new THREE.InstancedMesh(geo, material, count);
-  const dummy = new THREE.Object3D();
-  const { minX, maxX, minZ, maxZ } = index.bounds;
-  const midX = (minX + maxX) / 2;
-  for (let i = 0; i < count; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const z = minZ - 2500 + ((maxZ - minZ + 5000) * ((i * 0.37) % 1));
-    const x = midX + side * (4800 + (i % 5) * 900);
-    const h = 900 + (i % 8) * 220;
-    dummy.position.set(x, h * 0.42, z);
-    dummy.scale.set(0.8 + (i % 3) * 0.25, h, 0.8 + (i % 4) * 0.2);
-    dummy.rotation.y = i * 0.7;
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
+function addFence(scene: THREE.Scene, line: LinePt[], bag: Disposable[]) {
+  const postGeo = new THREE.BoxGeometry(0.12, 1.15, 0.12);
+  postGeo.translate(0, 0.55, 0);
+  const railGeo = new THREE.BoxGeometry(0.06, 0.06, 1);
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8d7352, roughness: 0.9 });
+  bag.push(postGeo, railGeo, wood);
+  const posts: LinePt[] = [];
+  for (let i = 10; i < line.length; i += 1) {
+    const p = line[i];
+    if (!p || p.half < 5) continue;
+    if (hash(i * 1.7) < 0.38) continue;
+    posts.push(p);
   }
-  scene.add(mesh);
+  if (posts.length < 2) return;
+  const postMesh = new THREE.InstancedMesh(postGeo, wood, posts.length);
+  const railMesh = new THREE.InstancedMesh(railGeo, wood, posts.length - 1);
+  const dummy = new THREE.Object3D();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  posts.forEach((p, i) => {
+    const dist = p.half + 11;
+    dummy.position.set(p.x + p.rx * dist, p.y, p.z + p.rz * dist);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 0.85 + hash(i) * 0.3, 1);
+    dummy.updateMatrix();
+    postMesh.setMatrixAt(i, dummy.matrix);
+    if (i < posts.length - 1) {
+      const q = posts[i + 1]!;
+      a.set(p.x + p.rx * dist, p.y + 0.72, p.z + p.rz * dist);
+      const qd = q.half + 11;
+      b.set(q.x + q.rx * qd, q.y + 0.72, q.z + q.rz * qd);
+      const span = a.distanceTo(b);
+      if (span > 46) {
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        railMesh.setMatrixAt(i, dummy.matrix);
+        return;
+      }
+      dummy.position.copy(a).lerp(b, 0.5);
+      dummy.scale.set(1, 1, span);
+      dummy.lookAt(b);
+      dummy.updateMatrix();
+      railMesh.setMatrixAt(i, dummy.matrix);
+    }
+  });
+  scene.add(postMesh, railMesh);
+}
+
+function addPoles(scene: THREE.Scene, line: LinePt[], bag: Disposable[]) {
+  const poleGeo = new THREE.CylinderGeometry(0.09, 0.12, 8, 6);
+  poleGeo.translate(0, 4, 0);
+  const armGeo = new THREE.BoxGeometry(1.6, 0.08, 0.08);
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6e5a42, roughness: 0.92 });
+  bag.push(poleGeo, armGeo, wood);
+  const spots: LinePt[] = [];
+  for (let i = 16; i < line.length; i += 8) {
+    const p = line[i];
+    if (p && p.half > 5) spots.push(p);
+  }
+  if (!spots.length) return;
+  const poles = new THREE.InstancedMesh(poleGeo, wood, spots.length);
+  const arms = new THREE.InstancedMesh(armGeo, wood, spots.length);
+  const dummy = new THREE.Object3D();
+  spots.forEach((p, i) => {
+    const dist = -(p.half + 14);
+    dummy.position.set(p.x + p.rx * dist, p.y, p.z + p.rz * dist);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    poles.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(p.x + p.rx * dist, p.y + 7.4, p.z + p.rz * dist);
+    dummy.rotation.y = Math.atan2(-p.rz, p.rx);
+    dummy.updateMatrix();
+    arms.setMatrixAt(i, dummy.matrix);
+  });
+  scene.add(poles, arms);
+}
+
+function addTrees(scene: THREE.Scene, line: LinePt[], index: RoadIndex, bag: Disposable[]) {
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 4.2, 6);
+  trunkGeo.translate(0, 2.1, 0);
+  const crownGeo = new THREE.IcosahedronGeometry(2.1, 1);
+  crownGeo.translate(0, 5.2, 0);
+  crownGeo.scale(1, 0.72, 1);
+  const bark = new THREE.MeshStandardMaterial({ color: 0x6a543c, roughness: 1 });
+  const leaf = new THREE.MeshStandardMaterial({ color: 0x6d8a48, roughness: 0.95 });
+  bag.push(trunkGeo, crownGeo, bark, leaf);
+  const spots: { x: number; y: number; z: number; s: number }[] = [];
+  for (let i = 20; i < line.length; i += 11) {
+    const p = line[i];
+    if (!p || hash(i * 3) < 0.55) continue;
+    const side = hash(i) > 0.5 ? 1 : -1;
+    const dist = p.half + 22 + hash(i + 4) * 18;
+    spots.push({
+      x: p.x + p.rx * side * dist,
+      y: p.y,
+      z: p.z + p.rz * side * dist,
+      s: 0.8 + hash(i + 8) * 0.7,
+    });
+  }
+  for (const place of index.graph.places) {
+    const hit = nearest(index, place.x, place.z);
+    for (let i = 0; i < 5; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      spots.push({
+        x: place.x + -hit.tz * side * (16 + i * 4) + hit.tx * (i - 2) * 10,
+        y: hit.y,
+        z: place.z + hit.tx * side * (16 + i * 4) + hit.tz * (i - 2) * 10,
+        s: 0.9 + (i % 3) * 0.15,
+      });
+    }
+  }
+  if (!spots.length) return;
+  const trunks = new THREE.InstancedMesh(trunkGeo, bark, spots.length);
+  const crowns = new THREE.InstancedMesh(crownGeo, leaf, spots.length);
+  const dummy = new THREE.Object3D();
+  const tint = new THREE.Color();
+  spots.forEach((p, i) => {
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(0, hash(i) * 6, 0);
+    dummy.scale.setScalar(p.s);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(i, dummy.matrix);
+    crowns.setMatrixAt(i, dummy.matrix);
+    tint.setHex(i % 2 === 0 ? 0x6d8a48 : 0x7f9a52);
+    crowns.setColorAt(i, tint);
+  });
+  if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+  scene.add(trunks, crowns);
+}
+
+function valleyY(z: number) {
+  const u = Math.max(0, Math.min(1, (0 - z) / 21887));
+  return -80 * u;
 }
 
 function addTowns(scene: THREE.Scene, index: RoadIndex, bag: Disposable[]) {
@@ -784,6 +1118,7 @@ declare global {
     __controlsTest?: {
       getYaw: () => number;
       getSpeed: () => number;
+      getLean?: () => number;
       setKeys?: (codes: string[]) => void;
       setSteer?: (v: number) => void;
     };
